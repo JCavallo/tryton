@@ -8,6 +8,7 @@ from email import charset
 
 import __main__
 from lxml import etree, objectify
+from ._safe_genshi import genshi_patch
 
 __version__ = "6.8.5"
 
@@ -28,3 +29,5 @@ charset.add_charset('utf-8', charset.QP, charset.QP)
 # prevent XML vulnerabilities by default
 etree.set_default_parser(etree.XMLParser(resolve_entities=False))
 objectify.set_default_parser(objectify.makeparser(resolve_entities=False))
+
+genshi_patch()
