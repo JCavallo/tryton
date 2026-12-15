@@ -6637,9 +6637,16 @@ function hide_x2m_body(widget) {
                 }));
             },
             get_value: function() {
-                return JSON.parse(this.input.val());
+                var value = this.input.val();
+                if (value === null) {
+                    // No option for the stored value (e.g. ""): keep it
+                    // until the user picks one
+                    return this._value;
+                }
+                return JSON.parse(value);
             },
             set_value: function(value) {
+                this._value = value;
                 this.input.val(JSON.stringify(value));
                 var title = this.definition.help_selection[value] || null;
                 if (this.definition.help && title) {
