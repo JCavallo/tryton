@@ -371,6 +371,8 @@ class Report(URLMixin, PoolBase):
         report_context['records'] = records
         report_context['objects'] = records
         report_context['record'] = records[0] if records else None
+        report_context['field_digits'] = cls.get_field_digits
+        report_context['field_value'] = cls.get_field_value
         report_context['format_date'] = cls.format_date
         report_context['format_datetime'] = cls.format_datetime
         report_context['format_timedelta'] = cls.format_timedelta
@@ -567,6 +569,18 @@ class Report(URLMixin, PoolBase):
                 user = User(tx.transaction.user)
                 logger.error(e.message + ' User: %s' % user.name or '')
                 raise
+
+    @classmethod
+    def get_field_digits(cls, record, name):
+        if name in record.__class__._fields:
+            return getattr(record.__class__, name).digits
+        raise AttributeError(name)
+
+    @classmethod
+    def get_field_value(cls, record, name):
+        if name in record.__class__._fields:
+            return getattr(record, name)
+        raise AttributeError(name)
 
     @classmethod
     def format_date(cls, value, lang=None, format=None):

@@ -771,7 +771,7 @@
      </table:table-cell>
      <table:table-cell table:style-name="Table1.B5" office:value-type="string">
       <text:p text:style-name="P19"><text:placeholder text:placeholder-type="text">&lt;if test=&quot;line.unit_price is not None&quot;&gt;</text:placeholder></text:p>
-      <text:p text:style-name="P19"><text:placeholder text:placeholder-type="text">&lt;format_currency(line.unit_price, purchase.party.lang, purchase.currency, digits=line.__class__.unit_price.digits[1])&gt;</text:placeholder></text:p>
+      <text:p text:style-name="P19"><text:placeholder text:placeholder-type="text">&lt;format_currency(line.unit_price, purchase.party.lang, purchase.currency, digits=field_digits(line, 'unit_price')[1])&gt;</text:placeholder></text:p>
       <text:p text:style-name="P19"><text:placeholder text:placeholder-type="text">&lt;/if&gt;</text:placeholder></text:p>
      </table:table-cell>
      <table:table-cell table:style-name="Table1.B5" office:value-type="string">
