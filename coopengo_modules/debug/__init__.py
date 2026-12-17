@@ -9,8 +9,71 @@ import types
 import inspect
 import re
 import logging
+from functools import wraps
+
+from trytond.exceptions import UserError
+from trytond.ir.module import Module
+from trytond import tx
 
 logger = logging.getLogger('trytond:debug_module')
+
+
+def refuse_debug_activation_in_production():
+    '''
+        Patch the activation button of ir.module so that the debug module can
+        not be marked for activation on a production database.
+
+        The patch is applied when this package is imported: trytond imports
+        every available module at startup, so it is active even when debug is
+        not activated, which is the case it must cover.
+    '''
+    if getattr(Module.activate, '_debug_production_check', False):
+        return
+    activate = Module.activate.__func__
+
+    @wraps(activate)
+    def patched_activate(cls, modules):
+        activate(cls, modules)
+        pool = tx.pool
+        # Test databases are flagged production when created on SQLite
+        if pool.test or not pool.get("ir.configuration")(1).production:
+            return
+        if cls.search([('name', '=', 'debug'), ('state', '=', 'to activate')]):
+            raise UserError(
+                'The debug module can not be activated on a production '
+                'database.')
+
+    patched_activate._debug_production_check = True
+    Module.activate = classmethod(patched_activate)
+
+
+refuse_debug_activation_in_production()
+
+
+def refuse_activation_in_production(pool, update):
+    '''
+        Refuse the activation of debug on a production database, whatever the
+        path: client, asynchronous upgrade or trytond-admin. Called before the
+        state of the module is written, so it is still the previous one: an
+        activated module can still be upgraded or removed.
+    '''
+    # Test databases are flagged production when created on SQLite
+    if update != 'debug' or pool.test:
+        return
+
+    Module = pool.get('ir.module')
+    Configuration = pool.get('ir.configuration')
+    modules = Module.search([('name', '=', 'debug')])
+    state = modules[0].state if modules else None
+    if state in {'activated', 'to upgrade', 'to remove'}:
+        if state != 'to remove' and Configuration(1).production:
+            logger.error(
+                'The debug module is activated on a production database, '
+                'it must be removed.')
+        return
+    if Configuration(1).production:
+        raise UserError(
+            'The debug module can not be activated on a production database.')
 
 
 def set_method_names_for_profiling(pool, update):
