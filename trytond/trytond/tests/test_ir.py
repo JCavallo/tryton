@@ -16,15 +16,18 @@ except ImportError:
     pydot = None
 
 from dateutil.relativedelta import relativedelta
+from sql import Literal
 
 from trytond import tx
 from trytond.ir.exceptions import SequenceAffixError
 from trytond.ir.lang import _replace
 from trytond.pyson import Eval, If, PYSONEncoder
 from trytond.tools import timezone
+from trytond.transaction import Transaction
 
 from .test_tryton import (
-    ModuleTestCase, TestCase, activate_module, drop_db, with_transaction)
+    DB_NAME, ModuleTestCase, TestCase, activate_module, drop_db,
+    with_transaction)
 
 
 class IrTestCase(ModuleTestCase):
@@ -816,6 +819,37 @@ class IrCronTestCase(TestCase):
         Log.clean(5)
 
         self.assertEqual(len(cron.logs), 5)
+
+    def test_run_condition(self):
+        "Test run keeps only the due crons of _run_condition"
+        dt = datetime
+        with Transaction().start(DB_NAME, 0) as transaction:
+            pool = tx.pool
+            Cron = pool.get('ir.cron')
+            Trigger = pool.get('ir.trigger')
+            cron = Cron(
+                interval_number=1, interval_type='days',
+                method='ir.trigger|trigger_time',
+                next_call=dt.datetime.now() - dt.timedelta(minutes=1))
+            cron.save()
+            transaction.commit()
+
+        def next_call():
+            with Transaction().start(DB_NAME, 0):
+                return Cron(cron.id).next_call
+
+        due = next_call()
+        with patch.object(Trigger, 'trigger_time') as trigger_time:
+            with patch.object(
+                    Cron, '_run_condition', return_value=Literal(False)):
+                Cron.run(DB_NAME)
+            trigger_time.assert_not_called()
+            self.assertEqual(next_call(), due)
+
+            # By default, every due cron runs
+            Cron.run(DB_NAME)
+            trigger_time.assert_called_with()
+            self.assertGreater(next_call(), dt.datetime.now())
 
 
 del ModuleTestCase
