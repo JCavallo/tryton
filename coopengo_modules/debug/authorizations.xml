@@ -8,5 +8,13 @@ this repository contains the full copyright notices and license terms. -->
             <field name="action" ref="debug.act_model_debug"/>
             <field name="group" ref="res.group_admin"/>
         </record>
+        <record model="ir.ui.menu-res.group" id="menu_debug_admin_group">
+            <field name="menu" ref="menu_debug"/>
+            <field name="group" ref="res.group_admin"/>
+        </record>
+        <record model="ir.ui.menu-res.group" id="menu_debug_wizard_admin_group">
+            <field name="menu" ref="menu_debug_wizard"/>
+            <field name="group" ref="res.group_admin"/>
+        </record>
     </data>
 </tryton>
