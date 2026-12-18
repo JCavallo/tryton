@@ -209,6 +209,11 @@ class Cron(DeactivableMixin, ModelSQL, ModelView):
             getattr(Model, method)()
 
     @classmethod
+    def _run_condition(cls, table):
+        "Return a SQL condition on the cron table restricting the due crons"
+        return Literal(True)
+
+    @classmethod
     def run(cls, db_name):
         logger.info('cron started for "%s"', db_name)
         now = datetime.datetime.now()
@@ -234,7 +239,8 @@ class Cron(DeactivableMixin, ModelSQL, ModelView):
                     table.id,
                     where=(Coalesce(table.next_call, now) <= now)
                     & ~table.id.in_(skip_task_ids)
-                    & (table.active == Literal(True)),
+                    & (table.active == Literal(True))
+                    & cls._run_condition(table),
                     order_by=[table.id.asc],
                     limit=1)
                 if database.has_select_for():

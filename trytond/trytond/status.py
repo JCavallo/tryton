@@ -29,10 +29,8 @@ _LOCK = threading.Lock()
 @contextmanager
 def processing(request):
     if not start_stat_thread:
-        try:
-            yield
-        finally:
-            return
+        yield
+        return
     start()  # check if running thread
     process = Process(time.perf_counter(), request)
     status[id(process)] = process
