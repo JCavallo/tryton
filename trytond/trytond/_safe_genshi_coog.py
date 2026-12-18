@@ -33,7 +33,7 @@ from genshi.template.loader import TemplateLoader
 
 # Shared with trytond's sandbox
 from ._safe_genshi import ALLOWED_BUILTINS, SafeIncludeLoader
-from ._safe_python_coog import Checker, safe_getattr
+from ._safe_python_coog import Checker, SandboxError, safe_getattr
 
 
 class _SafeASTTransformer(ASTTransformer):
@@ -92,9 +92,14 @@ def genshi_patch_coog():
                 xform = SafeExpressionASTTransformer
             else:
                 xform = SafeTemplateASTTransformer
-        code__init__(
-            self, source, filename=filename, lineno=lineno, lookup=lookup,
-            xform=xform)
+        try:
+            code__init__(
+                self, source, filename=filename, lineno=lineno,
+                lookup=lookup, xform=xform)
+        except SandboxError as exc:
+            # The template only knows the position of the enclosing text
+            exc.source = source
+            raise
     Code.__init__ = patched_code__init__
 
     @classmethod

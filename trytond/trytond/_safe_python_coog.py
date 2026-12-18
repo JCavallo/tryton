@@ -62,10 +62,14 @@ Issue = namedtuple('Issue', ['lineno', 'kind', 'name', 'message'])
 
 
 class SandboxError(ValueError):
-    "Code refused by the sandbox"
+    """Code refused by the sandbox
 
-    def __init__(self, issues):
+    source: the code refused, when the caller knows it (e.g. the expression
+        of a genshi template)"""
+
+    def __init__(self, issues, source=None):
         self.issues = issues
+        self.source = source
         super().__init__(issues[0].message)
 
 
