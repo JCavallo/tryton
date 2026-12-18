@@ -13,13 +13,23 @@ trytond's genshi_patch:
 - getattr is kept, with the attribute name checked at runtime (very common in
   existing templates, including the ones stored in databases);
 - datetime.strptime keeps working (since Python 3.13 it imports _strptime
-  through the __import__ of the caller's builtins).
+  through the __import__ of the caller's builtins);
+- it can be disabled with the configuration, read when templates are compiled
+  and evaluated (not when trytond is imported, before the configuration is
+  loaded):
+
+    [genshi]
+    sandbox = False
+
+  Templates already compiled keep the checks of their compilation (genshi and
+  relatorio cache them): change it with a restart.
 """
 import importlib
 
 from genshi.template.astutil import ASTTransformer
 from genshi.template.eval import (
     BUILTINS, Code, ExpressionASTTransformer, TemplateASTTransformer)
+from genshi.template.loader import TemplateLoader
 
 # Shared with trytond's sandbox
 from ._safe_genshi import ALLOWED_BUILTINS, SafeIncludeLoader
@@ -50,26 +60,59 @@ class SafeTemplateASTTransformer(_SafeASTTransformer, TemplateASTTransformer):
     pass
 
 
+def sandbox_enabled():
+    from trytond import config
+    return config.getboolean('genshi', 'sandbox', default=True)
+
+
+class _CoogIncludeLoader(SafeIncludeLoader):
+
+    def load(self, filename, relative_to=None, cls=None, encoding=None):
+        if not sandbox_enabled():
+            return TemplateLoader.load(
+                self, filename, relative_to, cls, encoding)
+        return super().load(filename, relative_to, cls, encoding)
+
+
 def genshi_patch_coog():
     import genshi.template.eval
     import genshi.template.loader
 
     code__init__ = Code.__init__
+    lookup_item = genshi.template.eval.LookupBase.lookup_item.__func__
+    # BUILTINS is restricted below, genshi's lookup_name reads it
+    unsandboxed_builtins = BUILTINS.copy()
+    UNDEFINED = genshi.template.eval.UNDEFINED
 
     def patched_code__init__(
             self, source, filename=None, lineno=-1, lookup='strict',
             xform=None):
-        if self.mode == 'eval':
-            xform = SafeExpressionASTTransformer
-        else:
-            xform = SafeTemplateASTTransformer
+        if sandbox_enabled():
+            if self.mode == 'eval':
+                xform = SafeExpressionASTTransformer
+            else:
+                xform = SafeTemplateASTTransformer
         code__init__(
             self, source, filename=filename, lineno=lineno, lookup=lookup,
             xform=xform)
     Code.__init__ = patched_code__init__
 
     @classmethod
+    def patched_lookup_name(cls, data, name):
+        __traceback_hide__ = True  # noqa: F841
+        val = data.get(name, UNDEFINED)
+        if val is UNDEFINED:
+            builtins = (
+                BUILTINS if sandbox_enabled() else unsandboxed_builtins)
+            val = builtins.get(name, val)
+            if val is UNDEFINED:
+                val = cls.undefined(name)
+        return val
+
+    @classmethod
     def patched_lookup_item(cls, obj, key):
+        if not sandbox_enabled():
+            return lookup_item(cls, obj, key)
         if len(key) == 1:
             key = key[0]
         try:
@@ -87,12 +130,14 @@ def genshi_patch_coog():
             '_lookup_attr': cls.lookup_attr,
             '_lookup_item': cls.lookup_item,
             'UndefinedError': genshi.template.eval.UndefinedError,
-            '__builtins__': BUILTINS,
+            '__builtins__': (
+                BUILTINS if sandbox_enabled() else unsandboxed_builtins),
             }
 
+    genshi.template.eval.LookupBase.lookup_name = patched_lookup_name
     genshi.template.eval.LookupBase.lookup_item = patched_lookup_item
     genshi.template.eval.LookupBase.globals = patched_globals
-    genshi.template.loader.TemplateLoader = SafeIncludeLoader
+    genshi.template.loader.TemplateLoader = _CoogIncludeLoader
 
     for name in BUILTINS.keys() - ALLOWED_BUILTINS:
         BUILTINS.pop(name)

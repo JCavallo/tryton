@@ -15,6 +15,7 @@ import os
 
 from genshi.template import MarkupTemplate, TextTemplate
 
+from trytond import config
 from trytond._safe_python_coog import Checker, SandboxError, sandbox_builtins
 from trytond.tests.test_tryton import TestCase
 
@@ -107,6 +108,23 @@ class GenshiCoogTestCase(TestCase):
                     "${datetime.datetime.strptime('2020-01-02', '%Y-%m-%d')"
                     ".date()}").generate(datetime=datetime)),
             '2020-01-02')
+
+    def test_sandbox_disabled(self):
+        "Test the sandbox can be disabled with the configuration"
+        if not config.has_section('genshi'):
+            config.add_section('genshi')
+        sandbox = config.get('genshi', 'sandbox', default='True')
+        self.addCleanup(config.set, 'genshi', 'sandbox', sandbox)
+        tmpl = "${().__class__.__name__} ${open.__name__} ${True['__class__']}"
+
+        config.set('genshi', 'sandbox', 'False')
+        self.assertEqual(
+            str(TextTemplate(tmpl).generate()), "tuple open <class 'bool'>")
+
+        config.set('genshi', 'sandbox', 'True')
+        with self.assertRaisesRegex(
+                SandboxError, "invalid attribute '__class__'"):
+            str(TextTemplate(tmpl).generate())
 
     def test_no_import_through_builtins(self):
         "Test the __import__ of the builtins only gives _strptime"
