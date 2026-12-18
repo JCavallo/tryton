@@ -53,6 +53,10 @@ ISSUE_ATTRIBUTE = 'attribute'
 ISSUE_NAME = 'name'
 ISSUE_IMPORT = 'import'
 ISSUE_CALL = 'call'
+ISSUE_BUILTIN = 'builtin'
+
+# Builtins evaluating a string: their code would escape the checks
+UNSAFE_BUILTINS = frozenset(('eval', 'exec', 'compile'))
 
 Issue = namedtuple('Issue', ['lineno', 'kind', 'name', 'message'])
 
@@ -105,13 +109,18 @@ class Checker(ast.NodeVisitor):
     format: allow format / format_map, rewritten by prepare into a call to
         the sandboxed formatter
     allowed_name_prefixes: prefixes of the "_" names the caller defines
+    builtins: report what sandbox_builtins takes away (UNSAFE_BUILTINS, the
+        three arguments form of type), which would fail at runtime
 
     Dynamic names (a computed string given to getattr or str.format) cannot
     be seen statically: they are checked at runtime by the sandboxed builtins
     and formatter."""
 
-    def __init__(self, imports=False, format=False, allowed_name_prefixes=()):
+    def __init__(
+            self, imports=False, format=False, allowed_name_prefixes=(),
+            builtins=False):
         self.imports = imports
+        self.builtins = builtins
         self.format = format
         self.allowed_name_prefixes = tuple(allowed_name_prefixes)
         self.issues = []
@@ -173,6 +182,12 @@ class Checker(ast.NodeVisitor):
     def visit_Name(self, node):
         if self.forbidden_name(node.id):
             self.add(node, ISSUE_NAME, node.id, f"invalid name {node.id!r}")
+        if (self.builtins
+                and node.id in UNSAFE_BUILTINS
+                and isinstance(node.ctx, ast.Load)):
+            self.add(
+                node, ISSUE_BUILTIN, node.id,
+                f"builtin {node.id!r} is not available")
         self.generic_visit(node)
 
     def visit_Call(self, node):
@@ -184,6 +199,14 @@ class Checker(ast.NodeVisitor):
             # getattr(obj, "__class__"): refused at runtime, reported here
             # when the name is a literal
             self.check_attribute(node, node.args[1].value)
+        elif (self.builtins
+                and isinstance(func, ast.Name)
+                and func.id == 'type'
+                and len(node.args) + len(node.keywords) > 1):
+            # type(name, bases, dict) creates a class: only type(obj) remains
+            self.add(
+                node, ISSUE_BUILTIN, 'type',
+                "builtin 'type' only accepts one argument")
         elif (isinstance(func, ast.Attribute)
                 and func.attr in FORMAT_ATTRIBUTES):
             if not self.format:
@@ -305,8 +328,6 @@ SAFE_BUILTINS = {
     'setattr': safe_setattr,
     'type': safe_type,
     }
-# Builtins evaluating a string: their code would escape the checks
-UNSAFE_BUILTINS = frozenset(('eval', 'exec', 'compile'))
 
 
 def sandbox_builtins(builtins):

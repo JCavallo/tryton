@@ -210,6 +210,24 @@ class PythonSandboxTestCase(TestCase):
         with self.assertRaises(NameError):
             run("return eval('1')")
 
+    def test_builtins_reported(self):
+        "Test the builtins the sandbox takes away are reported on demand"
+        tree = ast.parse('\n'.join([
+                    "a = eval('1')",
+                    "b = exec",
+                    "c = type(1)",
+                    "d = type('X', (), {})",
+                    "eval = 1",
+                    ]))
+        self.assertEqual(Checker().find_issues(tree), [])
+        issues = Checker(builtins=True).find_issues(tree)
+        self.assertEqual(
+            [(i.lineno, i.kind, i.name) for i in issues], [
+                (1, 'builtin', 'eval'),
+                (2, 'builtin', 'exec'),
+                (4, 'builtin', 'type'),
+                ])
+
     def test_type(self):
         "Test type only gives the type of an object"
         self.assertIs(run("return type(1)"), int)
