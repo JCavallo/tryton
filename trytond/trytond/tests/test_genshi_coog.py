@@ -101,6 +101,13 @@ class GenshiCoogTestCase(TestCase):
                 "invalid match case attribute '__getattribute__'"):
             str(MarkupTemplate(tmpl).generate(o=A()))
 
+    def test_error_source(self):
+        "Test the sandbox error of a template gives the expression refused"
+        with self.assertRaises(SandboxError) as cm:
+            MarkupTemplate(
+                '<div><p>${1 + 1}</p><p>${ ().__class__ }</p></div>')
+        self.assertEqual(cm.exception.source.strip(), '().__class__')
+
     def test_strptime(self):
         "Test datetime.strptime works in templates"
         self.assertEqual(
