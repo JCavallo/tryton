@@ -8,7 +8,10 @@ from email import charset
 
 import __main__
 from lxml import etree, objectify
-from ._safe_genshi import genshi_patch
+# Coog applies its own genshi sandbox (_safe_genshi_coog), see
+# tests/test_genshi_coog.py
+# from ._safe_genshi import genshi_patch
+from ._safe_genshi_coog import genshi_patch_coog
 
 __version__ = "6.8.5"
 
@@ -30,4 +33,5 @@ charset.add_charset('utf-8', charset.QP, charset.QP)
 etree.set_default_parser(etree.XMLParser(resolve_entities=False))
 objectify.set_default_parser(objectify.makeparser(resolve_entities=False))
 
-genshi_patch()
+# genshi_patch()
+genshi_patch_coog()

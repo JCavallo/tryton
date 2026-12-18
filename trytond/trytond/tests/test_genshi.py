@@ -1,5 +1,6 @@
 # This file is part of Tryton.  The COPYRIGHT file at the top level of
 # this repository contains the full copyright notices and license terms.
+import unittest
 
 from genshi.template import MarkupTemplate, TextTemplate
 from genshi.template.eval import UndefinedError
@@ -83,19 +84,22 @@ class GenshiTestCase(TestCase):
         with self.assertRaises(NameError):
             str(TextTemplate(tmpl).generate())
 
-        default_xml = (
-            """
-            <?python
-            def f(getattr=getattr):
-                return getattr
-            g = f()
-            ?>
-            \n"""
-            '<p>'
-            '${g(f, "__builtins__")}'
-            '</p>')
-        with self.assertRaises(NameError):
-            str(MarkupTemplate(default_xml).generate())
+        # Coog keeps a sandboxed getattr in templates: the attribute name is
+        # refused at runtime with a SandboxError instead of a NameError on
+        # getattr (test_genshi_coog.GenshiCoogTestCase.test_getattr)
+        # default_xml = (
+        #     """
+        #     <?python
+        #     def f(getattr=getattr):
+        #         return getattr
+        #     g = f()
+        #     ?>
+        #     \n"""
+        #     '<p>'
+        #     '${g(f, "__builtins__")}'
+        #     '</p>')
+        # with self.assertRaises(NameError):
+        #     str(MarkupTemplate(default_xml).generate())
 
     def test_no_format_abuse(self):
         "Test abusing str.format() / str.format_map() doesn't work"
@@ -126,6 +130,9 @@ class GenshiTestCase(TestCase):
                     "${map(str.format_map, ['{x.__globals__}'], [{'x': f}])}")
                 .generate(f=lambda x: x))
 
+    @unittest.skip(
+        "Coog: the sandbox refuses the code before genshi fails on it, "
+        "this test swallows that error (see test_genshi_coog)")
     def test_no_fstring_abuse(self):
         "Test abusing f-string doesn't work"
         with self.assertRaises(ValueError):
@@ -138,6 +145,9 @@ class GenshiTestCase(TestCase):
                 if e.args and e.args[0] == genshi_msg:
                     raise ValueError
 
+    @unittest.skip(
+        "Coog: the sandbox refuses the code before genshi fails on it, "
+        "this test swallows that error (see test_genshi_coog)")
     def test_no_match_abuse(self):
         "Test abusing match statement doesn't work"
 
