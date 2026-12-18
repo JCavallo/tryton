@@ -1,0 +1,289 @@
+# This file is part of Coog. The COPYRIGHT file at the top level of
+# this repository contains the full copyright notices and license terms.
+"""Tests of Coog's genshi and Python sandboxes
+
+trytond/__init__.py applies _safe_genshi_coog instead of trytond's
+genshi_patch, so test_genshi runs trytond's tests against Coog's sandbox. The
+tests of test_genshi that do not match Coog's behaviour are skipped or
+commented there, and covered here.
+"""
+import ast
+import builtins
+import datetime
+import hashlib
+import os
+
+from genshi.template import MarkupTemplate, TextTemplate
+
+from trytond._safe_python_coog import Checker, SandboxError, sandbox_builtins
+from trytond.tests.test_tryton import TestCase
+
+# sha256 of trytond/_safe_genshi.py when Coog's copy was last compared to it
+UPSTREAM_SANDBOX_SHA256 = (
+    '790e04f8dc16872d5a0844bf792c5326b272a2d8707984a171e1431c8720ed17')
+
+
+class UpstreamSandboxTestCase(TestCase):
+    "Test trytond's genshi sandbox did not change"
+
+    def test_upstream_sandbox_unchanged(self):
+        "Test trytond/_safe_genshi.py is the one Coog's copy was compared to"
+        path = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)), '_safe_genshi.py')
+        with open(path, 'rb') as fp:
+            digest = hashlib.sha256(fp.read()).hexdigest()
+        self.assertEqual(
+            digest, UPSTREAM_SANDBOX_SHA256,
+            "trytond/_safe_genshi.py changed: port what is relevant to "
+            "_safe_genshi_coog / _safe_python_coog, check test_genshi, then "
+            "update UPSTREAM_SANDBOX_SHA256")
+
+
+class GenshiCoogTestCase(TestCase):
+    "Test what Coog's genshi sandbox does differently"
+
+    def test_getattr(self):
+        "Test getattr checks the attribute name"
+        class A:
+            foo = 42
+
+        self.assertEqual(
+            str(TextTemplate("${getattr(a, 'foo')}").generate(a=A())), '42')
+        self.assertEqual(
+            str(TextTemplate("${getattr(a, 'bar', 1)}").generate(a=A())),
+            '1')
+        with self.assertRaisesRegex(
+                SandboxError, "invalid attribute '__class__'"):
+            str(TextTemplate("${getattr(a, '_' * 2 + 'class__')}")
+                .generate(a=A()))
+
+        # test_genshi.test_no_genshi_eval_with_default_builtins
+        default_xml = (
+            """
+            <?python
+            def f(getattr=getattr):
+                return getattr
+            g = f()
+            ?>
+            \n"""
+            '<p>'
+            '${g(f, "__builtins__")}'
+            '</p>')
+        with self.assertRaisesRegex(
+                SandboxError, "invalid attribute '__builtins__'"):
+            str(MarkupTemplate(default_xml).generate())
+
+    def test_no_fstring_abuse(self):
+        "Test abusing f-string doesn't work"
+        # test_genshi.test_no_fstring_abuse
+        with self.assertRaisesRegex(
+                SandboxError, "invalid attribute '__globals__'"):
+            str(TextTemplate("""${f'{hack.__globals__["__builtins__"]}'}""")
+                .generate(hack=lambda x: x))
+
+    def test_no_match_abuse(self):
+        "Test abusing match statement doesn't work"
+        # test_genshi.test_no_match_abuse
+        class A:
+            foo = 42
+
+        tmpl = """
+        <?python
+        match o:
+            case object(__getattribute__=g):
+                pass
+        ?>
+        <p>${g('foo')}</p>
+        """
+        with self.assertRaisesRegex(
+                SandboxError,
+                "invalid match case attribute '__getattribute__'"):
+            str(MarkupTemplate(tmpl).generate(o=A()))
+
+    def test_strptime(self):
+        "Test datetime.strptime works in templates"
+        self.assertEqual(
+            str(TextTemplate(
+                    "${datetime.datetime.strptime('2020-01-02', '%Y-%m-%d')"
+                    ".date()}").generate(datetime=datetime)),
+            '2020-01-02')
+
+    def test_no_import_through_builtins(self):
+        "Test the __import__ of the builtins only gives _strptime"
+        from genshi.template.eval import BUILTINS
+        with self.assertRaises(ImportError):
+            BUILTINS['__import__']('os')
+
+
+SANDBOX_BUILTINS = sandbox_builtins({
+        k: getattr(builtins, k) for k in [
+            'getattr', 'hasattr', 'setattr', 'type', 'eval', 'str', 'list',
+            'map', 'Exception', 'True', 'False', 'None']})
+
+
+class _Record:
+    name = 'record'
+
+
+def run(body, checker=None, **variables):
+    "Run body as the body of a function, return its result"
+    code = 'def f():\n%s\nresult = f()\n' % '\n'.join(
+        '    ' + line for line in body.splitlines())
+    if checker is None:
+        checker = Checker(format=True)
+    tree = checker.prepare(ast.parse(code))
+    globals_ = dict(variables, __builtins__=SANDBOX_BUILTINS)
+    locals_ = {}
+    exec(compile(tree, '', 'exec'), globals_, locals_)
+    return locals_['result']
+
+
+class PythonSandboxTestCase(TestCase):
+    "Test the Python sandbox"
+
+    def assertForbidden(self, body, checker=None, **variables):
+        with self.assertRaises(SandboxError):
+            run(body, checker=checker, **variables)
+
+    def test_escapes(self):
+        "Test known ways out of the restricted builtins"
+        for body in [
+                # Dotted access
+                "return [c for c in ().__class__.__base__.__subclasses__() "
+                "if c.__name__ == '_wrap_close'][0].__init__.__globals__",
+                "return f'{().__class__}'",
+                "return f'{1:{().__class__}}'",
+                # Attributes read without a dotted access
+                "match str:\n    case str(__class__=b):\n        return b",
+                "match '{0.__class__}':\n"
+                "    case str(format=f):\n        return f(1)",
+                # Frames
+                "return (x for x in [1]).gi_frame.f_back",
+                "try:\n    1 / 0\n"
+                "except Exception as e:\n    return e.__traceback__",
+                # Dynamic access
+                "return getattr(getattr((), '__class__'), '__base__')",
+                "return getattr((), '_' * 2 + 'class' + '_' * 2)",
+                "return hasattr((), '__class__')",
+                "return '{0.__class__.__mro__}'.format(1)",
+                "return '{x.__class__}'.format_map({'x': 1})",
+                "return str.format('{0.__class__}', 1)",
+                "f = getattr('{0.__class__}', 'format')\nreturn f(1)",
+                "return list(map(str.format_map, ['{x.__class__}'], "
+                "[{'x': 1}]))",
+                # Names
+                "return __builtins__",
+                "_x = 1\nreturn _x",
+                ]:
+            with self.subTest(body=body):
+                self.assertForbidden(body)
+
+    def test_setattr(self):
+        "Test sandboxed setattr"
+        record = _Record()
+        self.assertForbidden(
+            "setattr(record, '__class__', int)", record=record)
+        run("setattr(record, 'name', 'new')", record=record)
+        self.assertEqual(record.name, 'new')
+
+    def test_unsafe_builtins(self):
+        "Test builtins evaluating strings are removed"
+        self.assertNotIn('eval', SANDBOX_BUILTINS)
+        with self.assertRaises(NameError):
+            run("return eval('1')")
+
+    def test_type(self):
+        "Test type only gives the type of an object"
+        self.assertIs(run("return type(1)"), int)
+        with self.assertRaises(TypeError):
+            run("return type('X', (), {})")
+
+    def test_imports(self):
+        "Test imports"
+        self.assertForbidden("import datetime", checker=Checker())
+        self.assertForbidden(
+            "from datetime import date", checker=Checker())
+        # Allowed: the imported names are checked as attributes
+        checker = Checker(imports=True)
+        tree = checker.prepare(ast.parse(
+                "from datetime import date\nimport datetime as dt"))
+        self.assertTrue(tree)
+        for code in [
+                "from datetime import _divide_and_round",
+                "from time import __loader__",
+                "import time as _time",
+                ]:
+            with self.subTest(code=code):
+                with self.assertRaises(SandboxError):
+                    checker.prepare(ast.parse(code))
+
+    def test_format_refused(self):
+        "Test format refused"
+        checker = Checker()
+        for body, message in [
+                ("return '{}'.format(1)", "invalid call to 'format'"),
+                ("return '{x}'.format_map({'x': 1})",
+                    "invalid call to 'format_map'"),
+                ("return list(map('{}'.format, [1]))",
+                    "invalid attribute 'format'"),
+                ]:
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(SandboxError, message):
+                    run(body, checker=checker)
+
+    def test_allowed(self):
+        "Test what user code usually does still works"
+        record = _Record()
+        for body, expected in [
+                ("return '{} {}'.format(1, 'a')", "1 a"),
+                ("return '{0.name}'.format(record)", "record"),
+                ("return '{r.name}'.format_map({'r': record})", "record"),
+                ("return record.name", "record"),
+                ("return getattr(record, 'name')", "record"),
+                ("return getattr(record, 'missing', 1)", 1),
+                ("return hasattr(record, 'name')", True),
+                ("return f'{record.name}'", "record"),
+                ("return datetime.date.__name__", "date"),
+                ("return _", 1),
+                ]:
+            with self.subTest(body=body):
+                self.assertEqual(
+                    run(body, record=record, datetime=datetime, _=1),
+                    expected)
+
+    def test_find_issues(self):
+        "Test all issues are reported with their line"
+        tree = ast.parse('\n'.join([
+                    "a = x.name",
+                    "b = ().__class__",
+                    "d = getattr(x, '__dict__') + getattr(x, 'name')",
+                    "f = '{0.__class__} {1:{2.f_back}} {0.name}'.format(1)",
+                    "g = f'{x._private}'",
+                    "match x:\n    case C(_a=1, name=2):\n        pass",
+                    "from time import __loader__, sleep",
+                    "h = _y",
+                    ]))
+        issues = Checker(imports=True, format=True).find_issues(tree)
+        self.assertEqual(
+            [(i.lineno, i.kind, i.name) for i in issues], [
+                (2, 'attribute', '__class__'),
+                (3, 'attribute', '__dict__'),
+                (4, 'attribute', '__class__'),
+                (4, 'attribute', 'f_back'),
+                (5, 'attribute', '_private'),
+                (7, 'attribute', '_a'),
+                (9, 'attribute', '__loader__'),
+                (10, 'name', '_y'),
+                ])
+
+    def test_format_lineno(self):
+        "Test rewriting format keeps line numbers"
+        try:
+            run("x = 1\nreturn '{}'.format(1 / 0)")
+        except ZeroDivisionError as exc:
+            tb = exc.__traceback__
+            while tb.tb_next:
+                tb = tb.tb_next
+            self.assertEqual(tb.tb_lineno, 3)
+        else:
+            self.fail("No error")
