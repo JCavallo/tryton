@@ -133,11 +133,31 @@ class GenshiCoogTestCase(TestCase):
                 SandboxError, "invalid attribute '__class__'"):
             str(TextTemplate(tmpl).generate())
 
+    def test_datetime_c_imports(self):
+        "Test the datetime methods importing time work in templates"
+        date = datetime.date(2020, 1, 2)
+        for expression, result in [
+                ("date.strftime('%d/%m/%Y')", '02/01/2020'),
+                ("datetime.datetime(2020, 1, 2, 3, 4).strftime('%H:%M')",
+                    '03:04'),
+                ("date.timetuple().tm_yday", '2'),
+                ("datetime.date.today() == today", 'True'),
+                ]:
+            with self.subTest(expression=expression):
+                self.assertEqual(
+                    str(TextTemplate('${%s}' % expression).generate(
+                            datetime=datetime, date=date,
+                            today=datetime.date.today())),
+                    result)
+
     def test_no_import_through_builtins(self):
-        "Test the __import__ of the builtins only gives _strptime"
+        "Test the __import__ of the builtins only gives what C code imports"
         from genshi.template.eval import BUILTINS
-        with self.assertRaises(ImportError):
-            BUILTINS['__import__']('os')
+        for name in ['time', '_strptime']:
+            BUILTINS['__import__'](name)
+        for name in ['os', 'sys', 'importlib', 'builtins']:
+            with self.subTest(name=name), self.assertRaises(ImportError):
+                BUILTINS['__import__'](name)
 
 
 SANDBOX_BUILTINS = sandbox_builtins({

@@ -12,8 +12,9 @@ trytond's genshi_patch:
   (genshi does not walk f-strings or match statements);
 - getattr is kept, with the attribute name checked at runtime (very common in
   existing templates, including the ones stored in databases);
-- datetime.strptime keeps working (since Python 3.13 it imports _strptime
-  through the __import__ of the caller's builtins);
+- the datetime methods keep working: the C code of strftime, date.today,
+  timetuple... imports time, and strptime imports _strptime (since Python
+  3.13), through the __import__ of the caller's builtins;
 - it can be disabled with the configuration, read when templates are compiled
   and evaluated (not when trytond is imported, before the configuration is
   loaded):
@@ -149,11 +150,17 @@ def genshi_patch_coog():
     # Templates keep getattr, with the attribute name checked at runtime
     BUILTINS['getattr'] = safe_getattr
     # Templates cannot name __import__ (names starting with "_" are refused)
-    # but datetime.strptime imports _strptime through it since Python 3.13
-    BUILTINS['__import__'] = _strptime_import
+    # but C code imports through it: see _C_IMPORTS
+    BUILTINS['__import__'] = _c_import
 
 
-def _strptime_import(name, *args, **kwargs):
-    if name != '_strptime':
+# The modules C code called from templates imports through the __import__ of
+# the caller's builtins: time for datetime's strftime, today, timetuple...;
+# _strptime for datetime's strptime (since Python 3.13)
+_C_IMPORTS = frozenset({'_strptime', 'time'})
+
+
+def _c_import(name, *args, **kwargs):
+    if name not in _C_IMPORTS:
         raise ImportError(f"import of {name!r} is not allowed")
     return importlib.import_module(name)
