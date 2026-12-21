@@ -39,6 +39,10 @@ from ._safe_genshi import FORBIDDEN_INTERNALS
 # The builtins taking an attribute name (getattr, hasattr, setattr) must be
 # replaced by their sandboxed versions (sandbox_builtins), as must type (its
 # three arguments form creates classes).
+#
+# Attribute names must be exactly str: a str subclass can lie to the checks
+# (startswith, __eq__, __hash__), and getattr accepts it. Creating such a
+# subclass needs a metaclass, which the sandboxed type does not give.
 
 # str.format can read attributes from its format string ("{0.__class__}")
 FORMAT_ATTRIBUTES = frozenset(('format', 'format_map'))
@@ -54,6 +58,8 @@ ISSUE_NAME = 'name'
 ISSUE_IMPORT = 'import'
 ISSUE_CALL = 'call'
 ISSUE_BUILTIN = 'builtin'
+# Runtime only: type given a class (it would return a metaclass)
+ISSUE_METACLASS = 'metaclass'
 
 # Builtins evaluating a string: their code would escape the checks
 UNSAFE_BUILTINS = frozenset(('eval', 'exec', 'compile'))
@@ -74,8 +80,11 @@ class SandboxError(ValueError):
 
 
 def forbidden_attribute(name):
-    "Attributes refused whatever the options (see Checker for format)"
-    return isinstance(name, str) and (
+    """Attributes refused whatever the options (see Checker for format)
+
+    Any name that is not exactly a str is refused: a subclass could override
+    the methods the checks rely on"""
+    return type(name) is not str or (
         (name in FORBIDDEN_INTERNALS and name not in FORMAT_ATTRIBUTES)
         or (name.startswith('_') and name not in ALLOWED_PRIVATE_ATTRIBUTES))
 
@@ -322,8 +331,14 @@ def safe_setattr(obj, name, value):
 
 
 def safe_type(obj):
-    # The three arguments form creates classes
-    return type(obj)
+    # The three arguments form creates classes, and so would a metaclass
+    # (type(type(0)) is type): the type of a class is refused
+    result = type(obj)
+    if issubclass(result, type):
+        raise SandboxError([Issue(
+                    None, ISSUE_METACLASS, 'type',
+                    "builtin 'type' cannot be given a class")])
+    return result
 
 
 SAFE_BUILTINS = {
