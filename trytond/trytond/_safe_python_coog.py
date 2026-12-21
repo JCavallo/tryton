@@ -36,9 +36,9 @@ from ._safe_genshi import FORBIDDEN_INTERNALS
 # to a helper applying the same checks to the fields of the format string at
 # runtime.
 #
-# The builtins taking an attribute name (getattr, hasattr, setattr) must be
-# replaced by their sandboxed versions (sandbox_builtins), as must type (its
-# three arguments form creates classes).
+# The builtins taking an attribute name (getattr, hasattr, setattr, delattr)
+# must be replaced by their sandboxed versions (sandbox_builtins), as must type
+# (its three arguments form creates classes).
 #
 # Attribute names must be exactly str: a str subclass can lie to the checks
 # (startswith, __eq__, __hash__), and getattr accepts it. Creating such a
@@ -48,7 +48,8 @@ from ._safe_genshi import FORBIDDEN_INTERNALS
 FORMAT_ATTRIBUTES = frozenset(('format', 'format_map'))
 ALLOWED_PRIVATE_ATTRIBUTES = frozenset(('__name__', '__url__', '__href__'))
 # Builtins reading or writing an attribute from its name
-DYNAMIC_ATTRIBUTE_BUILTINS = frozenset(('getattr', 'hasattr', 'setattr'))
+DYNAMIC_ATTRIBUTE_BUILTINS = frozenset(
+    ('getattr', 'hasattr', 'setattr', 'delattr'))
 # Name of the helper the format attributes are rewritten into, set in the
 # builtins by sandbox_builtins
 FORMAT_HELPER = '__sandbox_format__'
@@ -63,6 +64,10 @@ ISSUE_METACLASS = 'metaclass'
 
 # Builtins evaluating a string: their code would escape the checks
 UNSAFE_BUILTINS = frozenset(('eval', 'exec', 'compile'))
+# Builtins giving a namespace as a dict: its keys escape the attribute checks
+# (vars(module)['_private']). Removed by sandbox_builtins, but not reported by
+# the checker: a local variable often has one of these names
+NAMESPACE_BUILTINS = frozenset(('vars', 'globals', 'locals'))
 
 Issue = namedtuple('Issue', ['lineno', 'kind', 'name', 'message'])
 
@@ -330,6 +335,11 @@ def safe_setattr(obj, name, value):
     return setattr(obj, name, value)
 
 
+def safe_delattr(obj, name):
+    check_attribute(name)
+    return delattr(obj, name)
+
+
 def safe_type(obj):
     # The three arguments form creates classes, and so would a metaclass
     # (type(type(0)) is type): the type of a class is refused
@@ -345,6 +355,7 @@ SAFE_BUILTINS = {
     'getattr': safe_getattr,
     'hasattr': safe_hasattr,
     'setattr': safe_setattr,
+    'delattr': safe_delattr,
     'type': safe_type,
     }
 
@@ -353,6 +364,6 @@ def sandbox_builtins(builtins):
     "Return a copy of builtins with the sandbox applied"
     builtins = {
         k: SAFE_BUILTINS.get(k, v) for k, v in builtins.items()
-        if k not in UNSAFE_BUILTINS}
+        if k not in UNSAFE_BUILTINS and k not in NAMESPACE_BUILTINS}
     builtins[FORMAT_HELPER] = safe_getattr
     return builtins
