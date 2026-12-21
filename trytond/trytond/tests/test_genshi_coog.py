@@ -240,6 +240,46 @@ class PythonSandboxTestCase(TestCase):
         self.assertIs(run("return type(1)"), int)
         with self.assertRaises(TypeError):
             run("return type('X', (), {})")
+        # type(type(0)) would be the real type, creating classes
+        for body in [
+                "return type(type(1))",
+                "return type(type(0))('X', (), {})",
+                ]:
+            with self.subTest(body=body):
+                self.assertForbidden(body)
+
+    def test_str_subclass_attribute(self):
+        "Test attribute names lying to the checks through a str subclass"
+        # Reported escape: a str subclass created with type(type(0)), whose
+        # startswith hides the "_"
+        self.assertForbidden(
+            "T = type(type(0))\n"
+            "S = T('S', (str,), {'startswith': lambda self, *a: False})\n"
+            "u = '_' + '_'\n"
+            "c = getattr(1, S(u + 'class' + u))\n"
+            "return getattr(getattr(c, S(u + 'base' + u)), "
+            "S(u + 'subclasses' + u))()")
+
+        # Whatever its methods, a name that is not exactly a str is refused
+        # (the class is built here: the sandbox cannot build it)
+        class Lying(str):
+            def startswith(self, *args):
+                return False
+
+            def __eq__(self, other):
+                return other == '__name__'
+
+            def __hash__(self):
+                return hash('__name__')
+
+        for name in [Lying('__class__'), 1]:
+            for body in [
+                    "return getattr(1, name)",
+                    "return hasattr(1, name)",
+                    "setattr(record, name, 1)",
+                    ]:
+                with self.subTest(name=name, body=body):
+                    self.assertForbidden(body, name=name, record=_Record())
 
     def test_imports(self):
         "Test imports"
