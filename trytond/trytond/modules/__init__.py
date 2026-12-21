@@ -247,6 +247,12 @@ def load_module_graph(graph, pool, update=None, lang=None, options=None):
                     elif package_state != 'to remove':
                         package_state = 'to activate'
                 for child in node:
+                    if (module2state.get(child.name) == 'to remove'
+                            or package_state == 'to remove'):
+                        # Neither cancel nor spread a removal: the modules
+                        # which depend on a removed module are set to remove
+                        # with it (ir.module uninstall)
+                        continue
                     module2state[child.name] = package_state
                 for type in list(classes.keys()):
                     for cls in classes[type]:
@@ -404,31 +410,32 @@ def register_classes(with_test=False):
         MODULES.append(module)
 
 
-def remove_debug_module(cursor):
+def remove_debug_module(cursor, pool):
     '''
-    Force the uninstallation of the debug module: it is set 'to remove' so
-    that the standard removal deletes all its records (menus, actions,
-    access...), or back to 'not activated' if it was only to be activated.
-    Return True if debug must be removed by this update.
+    Force the uninstallation of the debug module unless [debug] allowed is
+    set: it is set 'to remove' so that the standard removal deletes all its
+    records (menus, actions, access...), or back to 'not activated' if it was
+    only to be activated.
     '''
+    if pool.test or config.getboolean('debug', 'allowed', default=False):
+        return
     cursor.execute(*ir_module.select(ir_module.state,
             where=ir_module.name == 'debug'))
     row = cursor.fetchone()
     if not row:
-        return False
+        return
     state, = row
     if state in {'activated', 'to upgrade'}:
         new_state = 'to remove'
     elif state == 'to activate':
         new_state = 'not activated'
     else:
-        return state == 'to remove'
+        return
     logger.critical(
         'debug module (%s) is forbidden on a production database, '
         'setting it to %s', state, new_state)
     cursor.execute(*ir_module.update([ir_module.state], [new_state],
             where=ir_module.name == 'debug'))
-    return True
 
 
 def load_modules(
@@ -549,7 +556,7 @@ def load_modules(
                 delete(cursor, 'ir_module', old_name, 'name')
 
     def _load_modules(update):
-        global res
+        nonlocal res
         transaction = Transaction()
 
         with transaction.set_context(_no_trigger=True), \
@@ -571,14 +578,9 @@ def load_modules(
                         [ir_module.state], ['not activated'],
                         where=ir_module.state == 'uninstalled'))
 
-            # Whether this update uninstalls the debug module (production
-            # database)
-            remove_debug = False
             if update:
                 migrate_modules(cursor)
-                remove_debug = (not pool.test
-                    and not config.getboolean('debug', 'allowed', default=False)
-                    and remove_debug_module(cursor))
+                remove_debug_module(cursor, pool)
 
                 cursor.execute(*ir_module.select(ir_module.name,
                         where=ir_module.state.in_(('activated', 'to activate',
@@ -600,14 +602,6 @@ def load_modules(
 
             load_module_graph(graph, pool, update, lang, options)
 
-            if remove_debug:
-                # The upgrade of a parent (ir with --all) propagates
-                # 'to upgrade' to its children in load_module_graph
-                cursor.execute(*ir_module.update(
-                        [ir_module.state], ['to remove'],
-                        where=(ir_module.name == 'debug')
-                        & (ir_module.state != 'not activated')))
-
             Configuration = pool.get('ir.configuration')
             Configuration(1).check()
 
@@ -625,16 +619,14 @@ def load_modules(
                         for rmod, rid in cursor_delete:
                             Model = pool.get(rmod)
                             Model.delete([Model(rid)])
+                        # The removal keeps the ir.model.data of the deleted
+                        # records, which prevents a later activation
+                        cursor_delete.execute(*ir_model_data.delete(
+                                where=ir_model_data.module == mod_name))
                     transaction.connection.commit()
                 cursor.execute(*ir_module.update([ir_module.state],
                         ['not activated'],
                         where=(ir_module.state == 'to remove')))
-                if remove_debug:
-                    # The removal keeps the ir.model.data of the deleted
-                    # records, which prevents a later activation (e.g. on a
-                    # non-production copy of the database)
-                    cursor.execute(*ir_model_data.delete(
-                            where=ir_model_data.module == 'debug'))
                 transaction.connection.commit()
 
                 Module = pool.get('ir.module')

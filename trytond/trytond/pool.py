@@ -224,7 +224,9 @@ class Pool(object):
                 self._modules = None
                 raise
             if restart:
-                self.init()
+                # Modules have been removed: reload the pool without them with
+                # an update so that their models and fields are cleaned
+                self.init(update=['ir', 'res'])
 
     def post_init(self, update):
         for hook in self._post_init_calls[self.database_name]:
