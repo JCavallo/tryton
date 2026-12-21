@@ -142,8 +142,8 @@ class GenshiCoogTestCase(TestCase):
 
 SANDBOX_BUILTINS = sandbox_builtins({
         k: getattr(builtins, k) for k in [
-            'getattr', 'hasattr', 'setattr', 'type', 'eval', 'str', 'list',
-            'map', 'Exception', 'True', 'False', 'None']})
+            'getattr', 'hasattr', 'setattr', 'delattr', 'type', 'eval', 'str',
+            'list', 'map', 'Exception', 'True', 'False', 'None']})
 
 
 class _Record:
@@ -210,6 +210,27 @@ class PythonSandboxTestCase(TestCase):
             "setattr(record, '__class__', int)", record=record)
         run("setattr(record, 'name', 'new')", record=record)
         self.assertEqual(record.name, 'new')
+
+    def test_delattr(self):
+        "Test sandboxed delattr"
+        record = _Record()
+        record.name = 'new'
+        self.assertForbidden("delattr(record, '__class__')", record=record)
+        self.assertForbidden(
+            "delattr(record, '_' * 2 + 'class' + '_' * 2)", record=record)
+        run("delattr(record, 'name')", record=record)
+        self.assertEqual(record.name, 'record')
+
+    def test_namespace_builtins(self):
+        "Test the builtins giving a namespace as a dict are removed"
+        builtins_ = sandbox_builtins(vars(builtins))
+        for name in ['vars', 'globals', 'locals']:
+            with self.subTest(name=name):
+                self.assertNotIn(name, builtins_)
+        # Not reported: a local variable may have the name
+        self.assertEqual(
+            Checker(builtins=True).find_issues(
+                ast.parse("vars = [1]\nx = vars[0]")), [])
 
     def test_unsafe_builtins(self):
         "Test builtins evaluating strings are removed"
