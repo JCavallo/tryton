@@ -257,7 +257,9 @@ class Pool(object):
             self._pool_instances.clear()
             self._pool_instances.add(self)
             if restart:
-                self.init()
+                # Modules have been removed: reload the pool without them with
+                # an update so that their models and fields are cleaned
+                self.init(update=['ir', 'res'])
             self.ready = True
 
     def apply_post_init_hooks(self, update):

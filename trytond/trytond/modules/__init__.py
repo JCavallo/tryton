@@ -356,6 +356,12 @@ def load_module_graph(graph, pool, update=None, lang=None, indexes=None):
                     elif package_state != 'to remove':
                         package_state = 'to activate'
                 for child in node:
+                    if (module2state[child.name] == 'to remove'
+                            or package_state == 'to remove'):
+                        # Neither cancel nor spread a removal: the modules
+                        # which depend on a removed module are set to remove
+                        # with it (ir.module uninstall)
+                        continue
                     module2state[child.name] = package_state
                 if module not in early_modules:
                     register_classes(classes, module, idx)
@@ -712,7 +718,7 @@ def load_modules(
                 delete(cursor, 'ir_module', old_name, 'name')
 
     def _load_modules(update):
-        global res
+        nonlocal res
         transaction = Transaction()
 
         with transaction.set_context(_no_trigger=True), \
@@ -771,6 +777,10 @@ def load_modules(
                         for rmod, rid in cursor_delete:
                             Model = pool.get(rmod)
                             Model.delete([Model(rid)])
+                        # The removal keeps the ir.model.data of the deleted
+                        # records, which prevents a later activation
+                        cursor_delete.execute(*ir_model_data.delete(
+                                where=ir_model_data.module == mod_name))
                     transaction.connection.commit()
                 cursor.execute(*ir_module.update([ir_module.state],
                         ['not activated'],
