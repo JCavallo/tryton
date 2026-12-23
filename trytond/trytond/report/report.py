@@ -33,6 +33,7 @@ except ImportError:
 from genshi.filters import Translator
 from genshi.template.text import TextTemplate
 
+from trytond._safe_python_coog import ModuleNamespace
 from trytond.config import config
 from trytond.exceptions import UserError
 from trytond.i18n import gettext
@@ -62,6 +63,9 @@ except ImportError:
 
 
 logger = logging.getLogger(__name__)
+
+# What templates get as datetime: its names, read-only
+DATETIME_NAMESPACE = ModuleNamespace(datetime)
 
 
 MIMETYPES = {
@@ -349,7 +353,7 @@ class Report(URLMixin, PoolBase):
         report_context['format_currency'] = cls.format_currency
         report_context['format_number'] = cls.format_number
         report_context['format_number_symbol'] = cls.format_number_symbol
-        report_context['datetime'] = datetime
+        report_context['datetime'] = DATETIME_NAMESPACE
         if barcode:
             report_context['barcode'] = cls.barcode
         if qrcode:

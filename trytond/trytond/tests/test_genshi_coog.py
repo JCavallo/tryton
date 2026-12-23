@@ -12,11 +12,15 @@ import builtins
 import datetime
 import hashlib
 import os
+import time
+import types
 
-from genshi.template import MarkupTemplate, TextTemplate
+from genshi.template import MarkupTemplate, NewTextTemplate, TextTemplate
+from genshi.template.eval import UndefinedError
 
 from trytond.config import config
-from trytond._safe_python_coog import Checker, SandboxError, sandbox_builtins
+from trytond._safe_python_coog import (
+    Checker, ModuleNamespace, SandboxError, sandbox_builtins)
 from unittest import TestCase
 
 # sha256 of trytond/_safe_genshi.py when Coog's copy was last compared to it
@@ -115,6 +119,31 @@ class GenshiCoogTestCase(TestCase):
                     "${datetime.datetime.strptime('2020-01-02', '%Y-%m-%d')"
                     ".date()}").generate(datetime=datetime)),
             '2020-01-02')
+
+    def test_datetime_namespace(self):
+        "Test templates can use the namespace of datetime, read-only"
+        namespace = ModuleNamespace(datetime)
+        for expression, result in [
+                ("datetime.date(2020, 1, 2).strftime('%d/%m/%Y')",
+                    '02/01/2020'),
+                ("datetime.datetime.strptime('2020-01-02', '%Y-%m-%d').year",
+                    '2020'),
+                ("datetime.date.today() == today", 'True'),
+                ("datetime.timedelta(days=1).days", '1'),
+                ]:
+            with self.subTest(expression=expression):
+                self.assertEqual(
+                    str(TextTemplate('${%s}' % expression).generate(
+                            datetime=namespace, today=datetime.date.today())),
+                    result)
+        for template in [
+                "${datetime.unknown}",
+                "${getattr(datetime, 'unknown')}",
+                "{% python\ndatetime.date = None\n%}",
+                ]:
+            with self.subTest(template=template):
+                with self.assertRaises((UndefinedError, AttributeError)):
+                    str(NewTextTemplate(template).generate(datetime=namespace))
 
     def test_sandbox_disabled(self):
         "Test the sandbox can be disabled with the configuration"
@@ -340,6 +369,29 @@ class PythonSandboxTestCase(TestCase):
             with self.subTest(code=code):
                 with self.assertRaises(SandboxError):
                     checker.prepare(ast.parse(code))
+
+    def test_module_namespace(self):
+        "Test ModuleNamespace gives the public names but the modules"
+        module = types.ModuleType('module')
+        module.date = datetime.date
+        module._private = 1
+        module.time = time
+        namespace = ModuleNamespace(module)
+
+        self.assertEqual(
+            vars(namespace), {'__name__': 'module', 'date': datetime.date})
+        with self.assertRaises(AttributeError):
+            namespace.date = None
+        with self.assertRaises(AttributeError):
+            del namespace.date
+        self.assertIs(namespace.date, datetime.date)
+
+        for module in [datetime, time]:
+            with self.subTest(module=module.__name__):
+                self.assertFalse([
+                        name for name, value
+                        in vars(ModuleNamespace(module)).items()
+                        if isinstance(value, types.ModuleType)])
 
     def test_format_refused(self):
         "Test format refused"

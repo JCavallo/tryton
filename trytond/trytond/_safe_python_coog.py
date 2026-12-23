@@ -15,6 +15,7 @@ import _string
 import ast
 import functools
 import string
+import types
 from collections import namedtuple
 
 # Shared with trytond's sandbox: what it forbids is forbidden here too
@@ -358,6 +359,29 @@ SAFE_BUILTINS = {
     'delattr': safe_delattr,
     'type': safe_type,
     }
+
+
+class ModuleNamespace:
+    """The public names of a module, for user code
+
+    Not the module itself: only its own names are useful to user code, which
+    must not modify them for the whole process either."""
+
+    def __init__(self, module):
+        vars(self).update(
+            (name, value) for name, value in vars(module).items()
+            if not name.startswith('_')
+            and not isinstance(value, types.ModuleType))
+        vars(self)['__name__'] = module.__name__
+
+    def __setattr__(self, name, value):
+        raise AttributeError(f"{self!r} is read-only")
+
+    def __delattr__(self, name):
+        raise AttributeError(f"{self!r} is read-only")
+
+    def __repr__(self):
+        return f"<namespace {self.__name__!r}>"
 
 
 def sandbox_builtins(builtins):
